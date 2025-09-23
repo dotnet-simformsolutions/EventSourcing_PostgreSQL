@@ -15,7 +15,7 @@ namespace EventSourcingApiDemo.Repository
             _connString = config.GetConnectionString("Default")!;
         }
 
-        public async Task SaveAsync(string streamType, Guid streamId, int expectedVersion, IEnumerable<IEvent> events)
+        public async Task SaveAsync(string streamType, Guid streamId, int expectedVersion, IEnumerable<IEvent> events, string? createdBy = null)
         {
             using var conn = new NpgsqlConnection(_connString);
             await conn.OpenAsync();
@@ -35,8 +35,8 @@ namespace EventSourcingApiDemo.Repository
                 version++;
                 var data = JsonSerializer.Serialize(e, e.GetType(), _jsonOptions);
                 await conn.ExecuteAsync(@"
-                insert into events(id, stream_type, stream_id, version, type, data)
-                values (@id, @st, @sid, @ver, @type, @data::jsonb)
+                insert into events(id, stream_type, stream_id, version, type, data, created_at, created_by)
+                values (@id, @st, @sid, @ver, @type, @data::jsonb, @createdAt, @createdBy)
             ", new
                 {
                     id = Guid.NewGuid(),
@@ -44,20 +44,24 @@ namespace EventSourcingApiDemo.Repository
                     sid = streamId,
                     ver = version,
                     type = e.GetType().Name,
-                    data
+                    data,
+                    createdAt = DateTime.UtcNow,
+                    createdBy = createdBy ?? "system"
                 }, tx);
             }
 
             await tx.CommitAsync();
         }
 
-        public async Task<IReadOnlyList<IEvent>> LoadAsync(string streamType, Guid streamId)
+        public async Task<IReadOnlyList<IEvent>> LoadAsync(string streamType, Guid streamId, DateTime? asOf = null)
         {
             using var conn = new NpgsqlConnection(_connString);
-            var rows = await conn.QueryAsync<(string type, string data)>(@"
-            select type, data::text from events where stream_type=@st and stream_id=@sid order by version
-        ", new { st = streamType, sid = streamId });
+            var query = @"select type, data::text from events where stream_type=@st and stream_id=@sid";
+            if (asOf.HasValue)
+                query += " and created_at <= @asOf";
+            query += " order by version";
 
+            var rows = await conn.QueryAsync<(string type, string data)>(query, new { st = streamType, sid = streamId, asOf });
             return rows.Select(r => Deserialize(r.type, r.data)).ToList();
         }
 
