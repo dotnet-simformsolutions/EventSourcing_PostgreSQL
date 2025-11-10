@@ -1,3 +1,4 @@
+using EventSourcingApiDemo.BackgroundServices;
 using EventSourcingApiDemo.Repository;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -11,6 +12,7 @@ builder.Services.AddOpenApi();
 builder.Services.AddSwaggerGen();
 
 builder.Services.AddSingleton<EventRepository>();
+builder.Services.AddHostedService<PostgresNotificationListener>();
 
 var app = builder.Build();
 

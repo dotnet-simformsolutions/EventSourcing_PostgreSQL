@@ -20,7 +20,7 @@ namespace EventSourcingApiDemo.Repository
             using var conn = new NpgsqlConnection(_connString);
             await conn.OpenAsync();
 
-            using var tx = conn.BeginTransaction();
+            using var tx = await conn.BeginTransactionAsync();
 
             var currentVersion = await conn.ExecuteScalarAsync<int?>(@"
             select max(version) from events where stream_type=@st and stream_id=@sid
@@ -30,9 +30,11 @@ namespace EventSourcingApiDemo.Repository
                 throw new InvalidOperationException("Concurrency conflict");
 
             var version = expectedVersion;
+            var insertedCount = 0;
             foreach (var e in events)
             {
                 version++;
+                insertedCount++;
                 var data = JsonSerializer.Serialize(e, e.GetType(), _jsonOptions);
                 await conn.ExecuteAsync(@"
                 insert into events(id, stream_type, stream_id, version, type, data, created_at, created_by)
@@ -49,7 +51,19 @@ namespace EventSourcingApiDemo.Repository
                     createdBy = createdBy ?? "system"
                 }, tx);
             }
+            if (insertedCount > 0)
+            {
+                var payload = JsonSerializer.Serialize(new
+                {
+                    StreamType = streamType,
+                    StreamId = streamId,
+                    EventsCount = insertedCount
+                }, _jsonOptions);
 
+                var safePayload = payload.Replace("'", "''");
+                var sql = $"NOTIFY event_channel, '{safePayload}';";
+                await conn.ExecuteAsync(sql, transaction: tx);
+            }
             await tx.CommitAsync();
         }
 
